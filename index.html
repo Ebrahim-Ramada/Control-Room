@@ -3929,8 +3929,11 @@ function vioImgView(src){
   d.onclick=()=>d.remove();document.body.appendChild(d);
 }
 // ── شبكة الصور في الطباعة ──
+const VIO_MAIN_MAX=12;
+function vioGrid(n){return n<=1?{c:1,r:1}:n===2?{c:1,r:2}:n<=4?{c:2,r:2}:n<=6?{c:2,r:3}:n<=9?{c:3,r:3}:{c:3,r:4};}
+function vioPhotoW(n){return n<=4?1:n<=6?1.14:1.3;} // معامل توسيع مكان الصور حسب العدد
 function vioCells(n,x,y,w,h,gap,rtl){
-  const c=n<=2?1:2,r=n<=1?1:2,cw=(w-gap*(c-1))/c,ch=(h-gap*(r-1))/r,out=[];
+  const g=vioGrid(n),c=g.c,r=g.r,cw=(w-gap*(c-1))/c,ch=(h-gap*(r-1))/r,out=[];
   for(let i=0;i<n;i++){const col=i%c,row=Math.floor(i/c);out.push({x:x+(rtl?(c-1-col):col)*(cw+gap),y:y+row*(ch+gap),w:cw,h:ch});}
   return out;
 }
@@ -3987,7 +3990,7 @@ function _buildVio2HTML(viols){
       ${d.stmt?`<div class="sep"></div><div class="ct">المتابعة والإفادة</div><div class="cs">${e(d.stmt)}</div>`:''}
       ${d.action?`<div class="sep"></div><div class="ct">الإجراء المتخذ</div><div class="cs">${e(d.action)}</div>`:''}
     </div>
-    <div class="ph g${Math.min(d.imgs.length,4)}">${d.imgs.length?vioPhotoCells(d.imgs.slice(0,4),Math.max(0,d.imgs.length-4)):'<span>لا توجد صورة</span>'}</div>
+    <div class="ph ${d.imgs.length?'':'g0'}" style="${d.imgs.length?`grid-template-columns:repeat(${vioGrid(Math.min(d.imgs.length,VIO_MAIN_MAX)).c},1fr);grid-template-rows:repeat(${vioGrid(Math.min(d.imgs.length,VIO_MAIN_MAX)).r},1fr);`:''}width:${Math.round(112*vioPhotoW(Math.min(d.imgs.length,VIO_MAIN_MAX)))}mm">${d.imgs.length?vioPhotoCells(d.imgs.slice(0,VIO_MAIN_MAX),Math.max(0,d.imgs.length-VIO_MAIN_MAX)):'<span>لا توجد صورة</span>'}</div>
   </div>
   <div class="info">
     <div class="ic"><div class="il">النوع</div><div class="iv">${e(d.type)}</div></div>
@@ -3996,7 +3999,7 @@ function _buildVio2HTML(viols){
   </div>
   <div class="ft">غرفة المراقبة المركزية &nbsp;|&nbsp; ${e(td())} &nbsp;|&nbsp; ${e((typeof CUSER!=='undefined'&&CUSER&&CUSER.name)||'')}</div>
 </section>`+(()=>{
-      const ex=d.imgs.slice(4),parts=[];for(let k=0;k<ex.length;k+=6)parts.push(ex.slice(k,k+6));
+      const ex=d.imgs.slice(VIO_MAIN_MAX),parts=[];for(let k=0;k<ex.length;k+=6)parts.push(ex.slice(k,k+6));
       return parts.map((p,k)=>`<section class="pg">
   <div class="hd"><div class="hr">مخالفة رقم ${e(d.no)} — صور إضافية (${k+1}/${parts.length})</div><div class="hl">${e(d.factory)} &nbsp;•&nbsp; ${e(d.date)}</div></div>
   <div class="xg">${p.map(x=>`<div><img src="${x}" alt=""></div>`).join('')}</div>
@@ -4096,14 +4099,15 @@ async function vioWordNow(){
       let textInner=para('وصف المخالفة',{b:1,c:'1F3A93',sz:30,after:60})+para(d.desc,{sz:30,after:120,line:340});
       if(d.stmt)textInner+=para('المتابعة والإفادة',{b:1,c:'1F3A93',sz:28,after:40,before:120})+para(d.stmt,{c:'444E6B',sz:23,after:80});
       if(d.action)textInner+=para('الإجراء المتخذ',{b:1,c:'1F3A93',sz:28,after:40,before:120})+para(d.action,{c:'444E6B',sz:23,after:80});
+      const P2w=Math.round(7038*vioPhotoW(Math.min(d.imgs.length,VIO_MAIN_MAX)));
       let photoInner;
       if(d.imgs.length){
-        const main=d.imgs.slice(0,4),cols=main.length<=2?1:2;
-        photoInner=await gridXml(main,cols,6800,cols===1?4.6:2.25,main.length===1?3.7:(cols===1?1.75:1.7))+(d.imgs.length>4?para(`+${d.imgs.length-4} صور إضافية في الصفحة التالية`,{c:'1F3A93',sz:20,jc:'center',after:0}):'<w:p/>');
+        const main=d.imgs.slice(0,VIO_MAIN_MAX),g=vioGrid(main.length),boxIn=(P2w-200)/1440;
+        photoInner=await gridXml(main,g.c,P2w-200,boxIn/g.c-0.12,3.8/g.r-0.12)+(d.imgs.length>VIO_MAIN_MAX?para(`+${d.imgs.length-VIO_MAIN_MAX} صور إضافية في الصفحة التالية`,{c:'1F3A93',sz:20,jc:'center',after:0}):'<w:p/>');
       }else{
         photoInner=para('لا توجد صورة',{c:'1F3A93',sz:26,jc:'center',after:0});
       }
-      const P1=8600,P2=TW-8600;
+      const P2=P2w,P1=TW-P2w;
       body+=table([P1,P2],row(5600,
         cell(P1,'FFFFFF',textInner,{bc:'D5DBEA',va:'top',pad:200,padx:260})+
         cell(P2,'E4E9F4',photoInner,{bc:'1F3A93',pad:100,padx:100})
@@ -4113,7 +4117,7 @@ async function vioWordNow(){
       const I=Math.floor(TW/3),I3=TW-2*I;
       const ic=(w,l,v)=>cell(w,'FFFFFF',para(l,{c:'7A84A3',sz:20,after:20})+para(v,{b:1,c:'1F3A93',sz:34,after:0}),{bc:'D5DBEA',pad:120,padx:240});
       body+=table([I,I,I3],row(1000,ic(I,'النوع',d.type)+ic(I,'الخطورة',d.sev)+ic(I3,'الحالة',d.status)));
-      for(let k=4;k<d.imgs.length;k+=6){
+      for(let k=VIO_MAIN_MAX;k<d.imgs.length;k+=6){
         body+=`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`+table([W1,W2],row(900,
           cell(W1,'1F3A93',para(`مخالفة رقم ${d.no} — صور إضافية`,{b:1,c:'FFFFFF',sz:40,after:0}))+
           cell(W2,'1F3A93',para(`${d.factory}  •  ${d.date}`,{c:'C9D3F5',sz:28,after:0,jc:'center'}))))+spacer(200)+
@@ -4219,24 +4223,26 @@ async function vioPPTXNow(){
       R(s,0,0,W,1.2,'1F3A93');
       T(s,`مخالفة رقم ${d.no}`,9.3,0.15,3.7,0.9,{fontSize:26,bold:true,color:'FFFFFF'});
       T(s,`${d.factory}  •  ${d.date}`,0.4,0.15,7,0.9,{fontSize:16,color:'C9D3F5',align:'left'});
-      // الصور (حتى 4 في الشريحة + شرائح إضافية)
-      R(s,0.5,1.5,6.3,4.3,'E4E9F4',{lc:'1F3A93',lw:1});
+      // الصور — كلها في مكان واحد (المكان بيتوسّع مع زيادة العدد)
       const pimgs=[];for(const src of d.imgs){const im=await _v2Img(src,1200);if(im)pimgs.push(im);}
+      const nm=Math.min(pimgs.length,VIO_MAIN_MAX),pw=Math.round(6.3*vioPhotoW(nm)*100)/100,cx0=0.5+pw+0.3,cw0=12.8-cx0;
+      R(s,0.5,1.5,pw,4.3,'E4E9F4',{lc:'1F3A93',lw:1});
       if(pimgs.length){
-        const main=pimgs.slice(0,4),cells=vioCells(main.length,0.55,1.55,6.2,pimgs.length>4?3.75:4.2,0.08,true);
+        const main=pimgs.slice(0,VIO_MAIN_MAX),cells=vioCells(main.length,0.55,1.55,pw-0.1,pimgs.length>VIO_MAIN_MAX?3.75:4.2,0.06,true);
         main.forEach((im,k)=>{const c=cells[k],f=_v2Fit(im.w,im.h,c.w-0.04,c.h-0.04);s.addImage({data:'image/jpeg;base64,'+im.b64,x:c.x+(c.w-f.w)/2,y:c.y+(c.h-f.h)/2,w:f.w,h:f.h});});
-        if(pimgs.length>4)T(s,`+${pimgs.length-4} صور في الشرائح التالية`,0.5,5.4,6.3,0.35,{fontSize:12,bold:true,color:'1F3A93',align:'center'});
+        if(pimgs.length>VIO_MAIN_MAX)T(s,`+${pimgs.length-VIO_MAIN_MAX} صور في الشرائح التالية`,0.5,5.4,pw,0.35,{fontSize:12,bold:true,color:'1F3A93',align:'center'});
       }else{
-        T(s,'لا توجد صورة',0.5,3.4,6.3,0.5,{align:'center',color:'1F3A93'});
+        T(s,'لا توجد صورة',0.5,3.4,pw,0.5,{align:'center',color:'1F3A93'});
       }
       // بطاقة النص
-      R(s,7.1,1.5,5.7,4.3,'FFFFFF',{lc:'D5DBEA',lw:1});
-      T(s,'وصف المخالفة',7.3,1.6,5.3,0.45,{bold:true,color:'1F3A93',fontSize:16});
-      T(s,d.desc.substring(0,300),7.3,2.05,5.3,1.4,{fontSize:15,valign:'top',fit:'shrink'});
-      R(s,7.3,3.55,5.3,0.02,'D5DBEA');
+      const tx=cx0+0.2,tw=cw0-0.4;
+      R(s,cx0,1.5,cw0,4.3,'FFFFFF',{lc:'D5DBEA',lw:1});
+      T(s,'وصف المخالفة',tx,1.6,tw,0.45,{bold:true,color:'1F3A93',fontSize:16});
+      T(s,d.desc.substring(0,300),tx,2.05,tw,1.4,{fontSize:cw0<4.2?13:15,valign:'top',fit:'shrink'});
+      R(s,tx,3.55,tw,0.02,'D5DBEA');
       const extra=d.stmt||d.action;
-      T(s,d.stmt?'المتابعة والإفادة':'الإجراء المتخذ',7.3,3.65,5.3,0.4,{bold:true,color:'1F3A93',fontSize:14});
-      T(s,(extra||'—').substring(0,420),7.3,4.05,5.3,1.7,{fontSize:11.5,color:'444E6B',valign:'top',fit:'shrink'});
+      T(s,d.stmt?'المتابعة والإفادة':'الإجراء المتخذ',tx,3.65,tw,0.4,{bold:true,color:'1F3A93',fontSize:14});
+      T(s,(extra||'—').substring(0,420),tx,4.05,tw,1.7,{fontSize:cw0<4.2?10:11.5,color:'444E6B',valign:'top',fit:'shrink'});
       // ثلاث بطاقات
       [['النوع',d.type],['الخطورة',d.sev],['الحالة',d.status]].forEach((c,k)=>{
         const x=0.5+(2-k)*4.2;
@@ -4244,7 +4250,7 @@ async function vioPPTXNow(){
         T(s,c[0],x,6.02,3.8,0.3,{fontSize:10,color:'7A84A3'});
         T(s,c[1],x,6.3,3.8,0.5,{fontSize:18,bold:true,color:'1F3A93',fit:'shrink'});
       });
-      for(let k=4;k<pimgs.length;k+=6){
+      for(let k=VIO_MAIN_MAX;k<pimgs.length;k+=6){
         const sx=pres.addSlide();sx.background={color:'F4F6FA'};R(sx,0,0,W,1.2,'1F3A93');
         T(sx,`مخالفة رقم ${d.no} — صور إضافية`,6.3,0.15,6.7,0.9,{fontSize:24,bold:true,color:'FFFFFF'});
         T(sx,`${d.factory}  •  ${d.date}`,0.4,0.15,6,0.9,{fontSize:16,color:'C9D3F5',align:'left'});
