@@ -562,7 +562,7 @@ const DAYS_AR=['الأحد','الاثنين','الثلاثاء','الأربعا�
 // ══════════════════════════════════════════════════
 const LS={
   get(k){try{return localStorage.getItem(k);}catch{return null;}},
-  set(k,v){try{localStorage.setItem(k,v);}catch{}},
+  set(k,v){try{localStorage.setItem(k,v);return true;}catch(e){if(k==='ccr_pro_db'&&typeof toast==='function'&&!LS._w){LS._w=1;setTimeout(()=>{LS._w=0;},8000);toast('⚠️ مساحة التخزين المحلية ممتلئة — التعديلات الأخيرة لم تُحفظ','err');}return false;}},
   del(k){try{localStorage.removeItem(k);}catch{}}
 };
 
@@ -1393,12 +1393,14 @@ function showVioDetail(id){
     ${v.eventId?`<div class="di"><div class="dl">الحدث المرتبط</div><div class="dv" style="color:var(--blue2);cursor:pointer" onclick="closeModal();setTimeout(()=>showEventDetail('${v.eventId}'),300)">${v.eventId}</div></div>`:''}
   </div>
   <div class="card"><div class="ctitle" style="margin-bottom:8px">📝 وصف المخالفة</div><p style="font-size:13px;line-height:1.7;color:var(--dim)">${esc(v.description||'—')}</p></div>
+  ${vioDetailImgsHTML(v)}
   ${v.actionTaken?`<div class="card"><div class="ctitle" style="margin-bottom:8px">✅ الإجراء المتخذ</div><p style="font-size:13px;line-height:1.7;color:var(--dim)">${esc(v.actionTaken)}</p></div>`:''}
   <div class="stm-section-${v.id}">${renderInlineStmt(v,'vi')}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
     <button class="btn bg btn-sm" onclick="closeModal();openVioForm('${v.id}')">✏️ تعديل</button>
     <button class="btn bg btn-sm" onclick="closeModal();changeStatusModal('${v.id}','vi')">🔄 حالة</button>
   </div>`);
+  vioDetailImgsInit(v);
 }
 
 // ══════════════════════════════════════════════════
@@ -2032,12 +2034,19 @@ function openVioForm(id='',evId=''){
   <div class="form-row">
     <div class="fg"><label class="fl">المسؤول عن المتابعة</label><select class="fc" id="vf-resp"><option value="">— اختر —</option>${users.map(u=>`<option ${v?.followUpResponsible===u?'selected':''}>${u}</option>`).join('')}</select></div>
     <div class="fg"><label class="fl">ملاحظات</label><input type="text" class="fc" id="vf-notes" value="${esc(v?.notes||'')}"></div>
-  </div>`,[{label:'✅ حفظ',cls:'bp',fn:`saveVio('${id}')`}]);
+  </div>
+  <div class="fg"><label class="fl">📷 صور المخالفة <span id="vf-img-cnt" style="color:var(--muted);font-weight:400"></span></label>
+    <input type="file" id="vf-files" accept="image/*" multiple style="display:none" onchange="vfImgsAdd(this)">
+    <button type="button" class="btn bg btn-sm" onclick="document.getElementById('vf-files').click()">➕ إضافة صور (أكثر من صورة)</button>
+    <div style="font-size:10px;color:var(--muted);margin-top:4px">تُضغط الصور تلقائيًا وتُحفظ على هذا الجهاز وتُطبع مع التقرير (حتى ${12} صورة)</div>
+    <div id="vf-imgs" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"></div></div>`,[{label:'✅ حفظ',cls:'bp',fn:`saveVio('${id}')`}]);
+  vfImgsInit(id);
 }
 
-function saveVio(id=''){
+async function saveVio(id=''){
   const desc=document.getElementById('vf-desc')?.value?.trim();if(!desc){toast('الوصف مطلوب','err');return;}
-  const data={date:document.getElementById('vf-date').value,time:document.getElementById('vf-time').value,eventId:document.getElementById('vf-eid').value,factory:document.getElementById('vf-fac').value,area:document.getElementById('vf-area').value,location:document.getElementById('vf-loc').value,type:document.getElementById('vf-type').value,severity:document.getElementById('vf-sev').value,description:desc,concernedParty:document.getElementById('vf-conc').value,status:document.getElementById('vf-sta').value,actionTaken:document.getElementById('vf-act').value,followUpResponsible:document.getElementById('vf-resp').value,notes:document.getElementById('vf-notes').value};
+  try{await vfImgsCommit(id);}catch(e){toast('تعذّر حفظ الصور: '+e.message,'err');return;}
+  const data={images:(window._vfImgs||[]).map(x=>x.legacy?x.orig:{id:x.id,name:x.name}),date:document.getElementById('vf-date').value,time:document.getElementById('vf-time').value,eventId:document.getElementById('vf-eid').value,factory:document.getElementById('vf-fac').value,area:document.getElementById('vf-area').value,location:document.getElementById('vf-loc').value,type:document.getElementById('vf-type').value,severity:document.getElementById('vf-sev').value,description:desc,concernedParty:document.getElementById('vf-conc').value,status:document.getElementById('vf-sta').value,actionTaken:document.getElementById('vf-act').value,followUpResponsible:document.getElementById('vf-resp').value,notes:document.getElementById('vf-notes').value};
   if(id){const idx=DB.violations.findIndex(v=>v.id===id);if(idx>-1){logAudit('تعديل','مخالفة',id,'',DB.violations[idx],data);DB.violations[idx]={...DB.violations[idx],...data};}}
   else{const v={...data,id:nid('VIO',DB.violations),createdAt:new Date().toISOString(),timeline:[]};DB.violations.push(v);logAudit('إضافة','مخالفة',v.id,'');}
   saveDB();closeModal();updateBadges();
@@ -2049,6 +2058,7 @@ function saveVio(id=''){
 }
 function deleteVio(id){
   requireDeletePassword(()=>{
+    const _dv=DB.violations.find(v=>v.id===id);(_dv?.images||[]).forEach(im=>{if(im.id)imgDel(im.id);});
     DB.violations=DB.violations.filter(v=>v.id!==id);
     logAudit('حذف','مخالفة',id,'');
     sbSyncVi({id},true).then(ok=>{ if(!ok) toast('⚠️ العنصر اتحذف من جهازك بس، لكن تعذّر حذفه من السحاب — تأكد من الاتصال بالإنترنت أو راجع صلاحيات الحذف في Supabase','err'); });
@@ -3834,12 +3844,104 @@ function _getFilteredVio(){
 }
 
 // ══════════════════════════════════════════════════
+//  📷 صور المخالفات — تخزين في IndexedDB (بدل localStorage المحدود) + ضغط تلقائي
+// ══════════════════════════════════════════════════
+const IMG_CACHE=new Map();let _imgDB=null;
+function imgOpen(){
+  return new Promise((res,rej)=>{
+    if(_imgDB)return res(_imgDB);
+    if(!window.indexedDB)return rej(new Error('المتصفح لا يدعم تخزين الصور'));
+    const rq=indexedDB.open('ccr_imgs',1);
+    rq.onupgradeneeded=()=>{if(!rq.result.objectStoreNames.contains('imgs'))rq.result.createObjectStore('imgs');};
+    rq.onsuccess=()=>{_imgDB=rq.result;res(_imgDB);};
+    rq.onerror=()=>rej(rq.error||new Error('تعذّر فتح مخزن الصور'));
+  });
+}
+async function imgPut(id,src){
+  const db=await imgOpen();
+  return new Promise((res,rej)=>{const tx=db.transaction('imgs','readwrite');tx.objectStore('imgs').put(src,id);tx.oncomplete=()=>{IMG_CACHE.set(id,src);res(true);};tx.onerror=()=>rej(tx.error||new Error('فشل حفظ الصورة'));tx.onabort=()=>rej(tx.error||new Error('فشل حفظ الصورة (المساحة ممتلئة؟)'));});
+}
+async function imgGet(id){
+  if(!id)return '';
+  if(IMG_CACHE.has(id))return IMG_CACHE.get(id);
+  try{const db=await imgOpen();return await new Promise(res=>{const rq=db.transaction('imgs').objectStore('imgs').get(id);rq.onsuccess=()=>{if(rq.result)IMG_CACHE.set(id,rq.result);res(rq.result||'');};rq.onerror=()=>res('');});}catch(e){return '';}
+}
+async function imgDel(id){try{const db=await imgOpen();IMG_CACHE.delete(id);db.transaction('imgs','readwrite').objectStore('imgs').delete(id);}catch(e){}}
+function imgSrc(im){return (im&&(im.src||IMG_CACHE.get(im.id)))||'';}
+async function imgPreload(viols){for(const v of viols){for(const im of (v.images||[])){if(!im.src&&im.id)await imgGet(im.id);}}}
+function imgNewId(){return 'IMG-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
+function imgCompress(file,maxPx=1280,q=0.78){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(file),im=new Image();
+    im.onload=()=>{try{
+      const k=Math.min(1,maxPx/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*k)),h=Math.max(1,Math.round(im.naturalHeight*k));
+      const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);
+      URL.revokeObjectURL(url);res({src:c.toDataURL('image/jpeg',q),w,h});
+    }catch(e){rej(e);}};
+    im.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('تعذّر قراءة الصورة'));};
+    im.src=url;
+  });
+}
+// ── نموذج المخالفة ──
+const VF_MAX_IMGS=12;
+function vfImgsRender(){
+  const box=document.getElementById('vf-imgs');if(!box)return;
+  const list=window._vfImgs||[];
+  const cnt=document.getElementById('vf-img-cnt');if(cnt)cnt.textContent=list.length?`(${list.length} صورة)`:'';
+  box.innerHTML=list.map((x,i)=>`<div style="position:relative;width:84px;height:84px"><img src="${x.src||'data:image/gif;base64,R0lGODlhAQABAAAAACw='}" alt="" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);background:var(--bg2)"><span onclick="vfImgRemove(${i})" style="position:absolute;top:-6px;left:-6px;width:22px;height:22px;border-radius:50%;background:#dc2626;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.4)">✕</span></div>`).join('');
+}
+async function vfImgsInit(id){
+  const v=id?DB.violations.find(x=>x.id===id):null;
+  window._vfImgs=(v?.images||[]).map(im=>({id:im.id||'',name:im.name||'',src:im.src||'',legacy:!im.id,orig:im}));
+  vfImgsRender();
+  for(const x of window._vfImgs){if(!x.src&&x.id){x.src=await imgGet(x.id);vfImgsRender();}}
+}
+async function vfImgsAdd(input){
+  const files=[...(input.files||[])];input.value='';
+  for(const f of files){
+    if((window._vfImgs||[]).length>=VF_MAX_IMGS){toast(`الحد الأقصى ${VF_MAX_IMGS} صورة للمخالفة`,'warn');break;}
+    if(!/^image\//.test(f.type)&&!/\.(jpe?g|png|webp|gif|bmp|heic)$/i.test(f.name)){toast('ملف غير مدعوم: '+f.name,'warn');continue;}
+    try{const r=await imgCompress(f);window._vfImgs.push({id:imgNewId(),name:f.name,src:r.src,isNew:true});vfImgsRender();}
+    catch(e){toast('تعذّر إضافة '+f.name+': '+e.message,'err');}
+  }
+}
+function vfImgRemove(i){(window._vfImgs||[]).splice(i,1);vfImgsRender();}
+async function vfImgsCommit(id){
+  const cur=window._vfImgs||[];
+  for(const x of cur){if(x.isNew){await imgPut(x.id,x.src);x.isNew=false;}}
+  if(id){const v=DB.violations.find(z=>z.id===id);const keep=new Set(cur.map(x=>x.id));(v?.images||[]).forEach(im=>{if(im.id&&!keep.has(im.id))imgDel(im.id);});}
+}
+// ── عرض التفاصيل ──
+function vioDetailImgsHTML(v){
+  const n=(v.images||[]).length;if(!n)return '';
+  return `<div class="card"><div class="ctitle" style="margin-bottom:8px">📷 صور المخالفة (${n})</div><div id="vd-imgs" style="display:flex;gap:8px;flex-wrap:wrap">${v.images.map((im,i)=>`<img data-i="${i}" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--border);background:var(--bg2);cursor:pointer" onclick="vioImgView(this.src)">`).join('')}</div></div>`;
+}
+async function vioDetailImgsInit(v){
+  const box=document.getElementById('vd-imgs');if(!box)return;
+  const ims=v.images||[];
+  for(let i=0;i<ims.length;i++){const src=imgSrc(ims[i])||(ims[i].id?await imgGet(ims[i].id):'');const el=box.querySelector(`img[data-i="${i}"]`);if(el&&src)el.src=src;}
+}
+function vioImgView(src){
+  if(!src||src.indexOf('data:image/gif')===0)return;
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;padding:10px';
+  d.innerHTML=`<img src="${src}" alt="" style="max-width:100%;max-height:100%;object-fit:contain"><div style="position:absolute;top:14px;left:18px;color:#fff;font-size:28px;cursor:pointer">✕</div>`;
+  d.onclick=()=>d.remove();document.body.appendChild(d);
+}
+// ── شبكة الصور في الطباعة ──
+function vioCells(n,x,y,w,h,gap,rtl){
+  const c=n<=2?1:2,r=n<=1?1:2,cw=(w-gap*(c-1))/c,ch=(h-gap*(r-1))/r,out=[];
+  for(let i=0;i<n;i++){const col=i%c,row=Math.floor(i/c);out.push({x:x+(rtl?(c-1-col):col)*(cw+gap),y:y+row*(ch+gap),w:cw,h:ch});}
+  return out;
+}
+function vioPhotoCells(srcs,more){return srcs.map((s,i)=>`<div><img src="${s}" alt="">${(more&&i===srcs.length-1)?`<span class="more">+${more}</span>`:''}</div>`).join('');}
+
+// ══════════════════════════════════════════════════
 //  🎨 تصميم 2 — كوربوريت فاتح (مخالفة واحدة في كل صفحة/شريحة) — طباعة / PDF / Word / PPT
 // ══════════════════════════════════════════════════
 function _v2(v){
   const dp=(v.date||'').split('-');
-  const imgs=v.images||[];
-  const src=(imgs[0]&&typeof imgs[0].src==='string'&&imgs[0].src.indexOf('data:')===0)?imgs[0].src:'';
+  const imgs=(v.images||[]).map(imgSrc).filter(x=>x&&x.indexOf('data:')===0);
   return {
     no:String(vioSeq(v)).padStart(2,'0'),
     factory:v.factory||'—',
@@ -3848,7 +3950,7 @@ function _v2(v){
     desc:v.description||'—',
     stmt:v.followUpStmt||(v.statement&&v.statement.text)||'',
     action:v.actionTaken||'',
-    src
+    imgs
   };
 }
 // تجهيز صورة (JPEG + أبعادها) للـ Word والـ PPT
@@ -3885,7 +3987,7 @@ function _buildVio2HTML(viols){
       ${d.stmt?`<div class="sep"></div><div class="ct">المتابعة والإفادة</div><div class="cs">${e(d.stmt)}</div>`:''}
       ${d.action?`<div class="sep"></div><div class="ct">الإجراء المتخذ</div><div class="cs">${e(d.action)}</div>`:''}
     </div>
-    <div class="ph">${d.src?`<img src="${d.src}" alt="">`:'<span>لا توجد صورة</span>'}</div>
+    <div class="ph g${Math.min(d.imgs.length,4)}">${d.imgs.length?vioPhotoCells(d.imgs.slice(0,4),Math.max(0,d.imgs.length-4)):'<span>لا توجد صورة</span>'}</div>
   </div>
   <div class="info">
     <div class="ic"><div class="il">النوع</div><div class="iv">${e(d.type)}</div></div>
@@ -3893,7 +3995,14 @@ function _buildVio2HTML(viols){
     <div class="ic"><div class="il">الحالة</div><div class="iv">${e(d.status)}</div></div>
   </div>
   <div class="ft">غرفة المراقبة المركزية &nbsp;|&nbsp; ${e(td())} &nbsp;|&nbsp; ${e((typeof CUSER!=='undefined'&&CUSER&&CUSER.name)||'')}</div>
-</section>`;
+</section>`+(()=>{
+      const ex=d.imgs.slice(4),parts=[];for(let k=0;k<ex.length;k+=6)parts.push(ex.slice(k,k+6));
+      return parts.map((p,k)=>`<section class="pg">
+  <div class="hd"><div class="hr">مخالفة رقم ${e(d.no)} — صور إضافية (${k+1}/${parts.length})</div><div class="hl">${e(d.factory)} &nbsp;•&nbsp; ${e(d.date)}</div></div>
+  <div class="xg">${p.map(x=>`<div><img src="${x}" alt=""></div>`).join('')}</div>
+  <div class="ft">غرفة المراقبة المركزية &nbsp;|&nbsp; ${e(td())}</div>
+</section>`).join('');
+    })();
   }).join('');
   return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>المخالفات</title><style>
 @page{size:A4 landscape;margin:0}
@@ -3910,8 +4019,15 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;direction:rtl;color:#222b45}
 .cb{font-size:15pt;line-height:1.7;color:#222b45}
 .cs{font-size:11.5pt;line-height:1.7;color:#444e6b}
 .sep{height:1px;background:#d5dbea;margin:4mm 0}
-.ph{width:112mm;background:#e4e9f4;border:1px dashed #1f3a93;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#1f3a93;font-size:13pt}
+.ph{width:112mm;background:#e4e9f4;border:1px dashed #1f3a93;overflow:hidden;color:#1f3a93;font-size:13pt;display:grid;gap:2mm;padding:2mm}
+.ph.g0{display:flex;align-items:center;justify-content:center}
+.ph.g1{grid-template-columns:1fr}.ph.g2{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.ph.g3,.ph.g4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.ph>div{background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-height:0;min-width:0}
 .ph img{max-width:100%;max-height:100%;object-fit:contain}
+.more{position:absolute;bottom:2mm;left:2mm;background:#1f3a93;color:#fff;font-size:11pt;font-weight:700;padding:1mm 3mm;border-radius:3mm}
+.xg{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:5mm;padding:8mm 14mm 0;height:158mm}
+.xg>div{background:#fff;border:1px solid #d5dbea;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:0}
+.xg img{max-width:100%;max-height:100%;object-fit:contain}
 .info{display:flex;gap:8mm;padding:8mm 14mm 0}
 .ic{flex:1;background:#fff;border:1px solid #d5dbea;padding:3mm 5mm}
 .il{font-size:10pt;color:#7a84a3}
@@ -3919,13 +4035,16 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;direction:rtl;color:#222b45}
 .ft{position:absolute;bottom:5mm;left:0;right:0;text-align:center;font-size:8pt;color:#7a84a3}
 </style></head><body>${pages}</body></html>`;
 }
-function vioPrintNow(){
+async function vioPrintNow(){
   const viols=_getFilteredVio();
   if(!viols.length){toast('لا توجد مخالفات','err');return;}
   const w=window.open('','_blank','width=1100,height=750');
   if(!w){toast('يرجى السماح بالنوافذ المنبثقة','warn');return;}
-  w.document.open();w.document.write(_buildVio2HTML(viols));w.document.close();
-  w.focus();setTimeout(()=>w.print(),900);
+  w.document.write('<meta charset="UTF-8"><body style="font-family:Tahoma,Arial;text-align:center;padding:60px;color:#1f3a93">جاري تجهيز التقرير والصور...</body>');
+  try{await imgPreload(viols);}catch(e){console.warn(e);}
+  const nImgs=viols.reduce((a,v)=>a+(v.images||[]).length,0);
+  w.document.open();w.document.write(_buildVio2HTML(viols));w.document.close();IMG_CACHE.clear();
+  w.focus();setTimeout(()=>w.print(),900+nImgs*60);
   toast(`🖨️ ${viols.length} مخالفة — تصميم كوربوريت فاتح`,'ok');
   logAudit('طباعة المخالفات','—','—',viols.length+' سجل');
 }
@@ -3936,7 +4055,7 @@ async function vioWordNow(){
   if(!viols.length){toast('لا توجد مخالفات','err');return;}
   toast('جاري إنشاء Word...','inf');
   try{
-    await loadZipL();
+    await loadZipL();await imgPreload(viols);
     const xe=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     const PAGE_W=16838,PAGE_H=11906,MAR=600,TW=PAGE_W-2*MAR; // 15638
     const FONT='<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>';
@@ -3957,6 +4076,12 @@ async function vioWordNow(){
     const media=[];let imgSeq=0;
     const picXml=(rid,id,cx,cy)=>`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="img${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="img${id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 
+    const imgXml=async(src,mw,mh)=>{const im=await _v2Img(src,1200);if(!im)return '<w:p/>';const f=_v2Fit(im.w,im.h,mw,mh);imgSeq++;const rid='rImg'+imgSeq;media.push({rid,name:`img${imgSeq}.jpg`,b64:im.b64});return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>${picXml(rid,imgSeq+10,Math.round(f.w*914400),Math.round(f.h*914400))}</w:p>`;};
+    const gridXml=async(srcs,cols,boxW,mw,mh)=>{
+      const cw=Math.floor(boxW/cols),rn=Math.ceil(srcs.length/cols);let rx='';
+      for(let r=0;r<rn;r++){let cs='';for(let c=0;c<cols;c++){const k=r*cols+c;cs+=cell(cw,'FFFFFF',k<srcs.length?await imgXml(srcs[k],mw,mh):'<w:p/>',{bc:'D5DBEA',pad:40,px:40});}rx+=`<w:tr><w:trPr><w:cantSplit/></w:trPr>${cs}</w:tr>`;}
+      return `<w:tbl><w:tblPr><w:tblW w:w="${cw*cols}" w:type="dxa"/><w:bidiVisual/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${Array(cols).fill(`<w:gridCol w:w="${cw}"/>`).join('')}</w:tblGrid>${rx}</w:tbl>`;
+    };
     let body='';
     for(let i=0;i<viols.length;i++){
       const d=_v2(viols[i]);
@@ -3972,12 +4097,9 @@ async function vioWordNow(){
       if(d.stmt)textInner+=para('المتابعة والإفادة',{b:1,c:'1F3A93',sz:28,after:40,before:120})+para(d.stmt,{c:'444E6B',sz:23,after:80});
       if(d.action)textInner+=para('الإجراء المتخذ',{b:1,c:'1F3A93',sz:28,after:40,before:120})+para(d.action,{c:'444E6B',sz:23,after:80});
       let photoInner;
-      const im=await _v2Img(d.src,1400);
-      if(im){
-        const f=_v2Fit(im.w,im.h,4.6,3.7);
-        imgSeq++;const rid='rImg'+imgSeq;
-        media.push({rid,name:`img${imgSeq}.jpg`,b64:im.b64});
-        photoInner=`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>${picXml(rid,imgSeq+10,Math.round(f.w*914400),Math.round(f.h*914400))}</w:p>`;
+      if(d.imgs.length){
+        const main=d.imgs.slice(0,4),cols=main.length<=2?1:2;
+        photoInner=await gridXml(main,cols,6800,cols===1?4.6:2.25,main.length===1?3.7:(cols===1?1.75:1.7))+(d.imgs.length>4?para(`+${d.imgs.length-4} صور إضافية في الصفحة التالية`,{c:'1F3A93',sz:20,jc:'center',after:0}):'<w:p/>');
       }else{
         photoInner=para('لا توجد صورة',{c:'1F3A93',sz:26,jc:'center',after:0});
       }
@@ -3991,8 +4113,15 @@ async function vioWordNow(){
       const I=Math.floor(TW/3),I3=TW-2*I;
       const ic=(w,l,v)=>cell(w,'FFFFFF',para(l,{c:'7A84A3',sz:20,after:20})+para(v,{b:1,c:'1F3A93',sz:34,after:0}),{bc:'D5DBEA',pad:120,padx:240});
       body+=table([I,I,I3],row(1000,ic(I,'النوع',d.type)+ic(I,'الخطورة',d.sev)+ic(I3,'الحالة',d.status)));
+      for(let k=4;k<d.imgs.length;k+=6){
+        body+=`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`+table([W1,W2],row(900,
+          cell(W1,'1F3A93',para(`مخالفة رقم ${d.no} — صور إضافية`,{b:1,c:'FFFFFF',sz:40,after:0}))+
+          cell(W2,'1F3A93',para(`${d.factory}  •  ${d.date}`,{c:'C9D3F5',sz:28,after:0,jc:'center'}))))+spacer(200)+
+          await gridXml(d.imgs.slice(k,k+6),3,TW-200,3.3,2.45)+'<w:p/>';
+      }
       if(i<viols.length-1)body+=`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
     }
+    IMG_CACHE.clear();
 
     const docXML=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:background w:color="F4F6FA"/><w:body>${body}<w:sectPr><w:pgSz w:w="${PAGE_W}" w:h="${PAGE_H}" w:orient="landscape"/><w:pgMar w:top="${MAR}" w:right="${MAR}" w:bottom="${MAR}" w:left="${MAR}" w:header="0" w:footer="0" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`;
@@ -4051,6 +4180,7 @@ async function vioPPTXNow(){
   if(!viols.length){toast('لا توجد مخالفات','err');return;}
   toast('⏳ جاري إنشاء PowerPoint...','inf');
   try{
+    await imgPreload(viols);
     await new Promise((res,rej)=>{
       if(window.PptxGenJS){res();return;}
       const s=document.createElement('script');
@@ -4089,12 +4219,13 @@ async function vioPPTXNow(){
       R(s,0,0,W,1.2,'1F3A93');
       T(s,`مخالفة رقم ${d.no}`,9.3,0.15,3.7,0.9,{fontSize:26,bold:true,color:'FFFFFF'});
       T(s,`${d.factory}  •  ${d.date}`,0.4,0.15,7,0.9,{fontSize:16,color:'C9D3F5',align:'left'});
-      // الصورة
+      // الصور (حتى 4 في الشريحة + شرائح إضافية)
       R(s,0.5,1.5,6.3,4.3,'E4E9F4',{lc:'1F3A93',lw:1});
-      const im=await _v2Img(d.src,1400);
-      if(im){
-        const f=_v2Fit(im.w,im.h,6.1,4.1);
-        s.addImage({data:'image/jpeg;base64,'+im.b64,x:0.5+(6.3-f.w)/2,y:1.5+(4.3-f.h)/2,w:f.w,h:f.h});
+      const pimgs=[];for(const src of d.imgs){const im=await _v2Img(src,1200);if(im)pimgs.push(im);}
+      if(pimgs.length){
+        const main=pimgs.slice(0,4),cells=vioCells(main.length,0.55,1.55,6.2,pimgs.length>4?3.75:4.2,0.08,true);
+        main.forEach((im,k)=>{const c=cells[k],f=_v2Fit(im.w,im.h,c.w-0.04,c.h-0.04);s.addImage({data:'image/jpeg;base64,'+im.b64,x:c.x+(c.w-f.w)/2,y:c.y+(c.h-f.h)/2,w:f.w,h:f.h});});
+        if(pimgs.length>4)T(s,`+${pimgs.length-4} صور في الشرائح التالية`,0.5,5.4,6.3,0.35,{fontSize:12,bold:true,color:'1F3A93',align:'center'});
       }else{
         T(s,'لا توجد صورة',0.5,3.4,6.3,0.5,{align:'center',color:'1F3A93'});
       }
@@ -4113,7 +4244,15 @@ async function vioPPTXNow(){
         T(s,c[0],x,6.02,3.8,0.3,{fontSize:10,color:'7A84A3'});
         T(s,c[1],x,6.3,3.8,0.5,{fontSize:18,bold:true,color:'1F3A93',fit:'shrink'});
       });
+      for(let k=4;k<pimgs.length;k+=6){
+        const sx=pres.addSlide();sx.background={color:'F4F6FA'};R(sx,0,0,W,1.2,'1F3A93');
+        T(sx,`مخالفة رقم ${d.no} — صور إضافية`,6.3,0.15,6.7,0.9,{fontSize:24,bold:true,color:'FFFFFF'});
+        T(sx,`${d.factory}  •  ${d.date}`,0.4,0.15,6,0.9,{fontSize:16,color:'C9D3F5',align:'left'});
+        const part=pimgs.slice(k,k+6),gw=(12.3-0.3)/3,gh=(5.5-0.15)/2;
+        part.forEach((im,q)=>{const col=q%3,row=Math.floor(q/3),cx=0.5+(2-col)*(gw+0.15),cy=1.5+row*(gh+0.15);R(sx,cx,cy,gw,gh,'FFFFFF','D5DBEA');const f=_v2Fit(im.w,im.h,gw-0.1,gh-0.1);sx.addImage({data:'image/jpeg;base64,'+im.b64,x:cx+(gw-f.w)/2,y:cy+(gh-f.h)/2,w:f.w,h:f.h});});
+      }
     }
+    IMG_CACHE.clear();
     const data=await pres.write({outputType:'arraybuffer'});
     const blob=new Blob([data],{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
     const url=URL.createObjectURL(blob);
@@ -4741,6 +4880,7 @@ async function loadFromSupabase(){
     if(sbHasData){
       try{LS.set('ccr_pro_db_backup',JSON.stringify(DB));}catch(e){} // نسخة احتياطية قبل الاستبدال بنسخة السحابة
       vioSeqReset();
+      if(vis!==null){const _loc=Object.fromEntries(DB.violations.map(v=>[v.id,v]));vis.forEach(v=>{const l=_loc[v.id];if(l&&l.images&&l.images.length&&!(v.images&&v.images.length))v.images=l.images;});} // الاحتفاظ بصور المخالفات المحلية
       if(evs!==null)DB.events=evs;if(vis!==null)DB.violations=vis;if(rvs!==null)DB.reviews=rvs;
       if(stms!==null)DB.statements=stms;if(fus!==null)DB.followups=fus;if(tks!==null)DB.tasks=tks;
       if(usrs!==null&&usrs.length>0)DB.users=usrs;if(facs!==null)DB.factories=facs;
